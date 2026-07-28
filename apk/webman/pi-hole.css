@@ -12,6 +12,18 @@
     background-color: #f5f5f5 !important;
 }
 
+.pihole-password-trigger {
+    background-repeat: no-repeat !important;
+    background-position: center center !important;
+    background-size: 16px 16px !important;
+}
+.pihole-password-trigger-hidden {
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23555555' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z'/><circle cx='12' cy='12' r='3'/></svg>") !important;
+}
+.pihole-password-trigger-visible {
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23555555' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z'/><circle cx='12' cy='12' r='3'/><line x1='2' y1='2' x2='22' y2='22'/></svg>") !important;
+}
+
 .pihole-conf-view textarea {
     font-family: "Lucida Console", "Courier New", Courier, monospace !important;
     font-size:   13px !important;

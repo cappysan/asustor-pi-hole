@@ -106,6 +106,34 @@ Ext.define('AS.ARC.apps.pihole.core', {
         var fn         = this,
             labelWidth = 160;
 
+        var fallbackUrl = (function () {
+            var apacheEnabled = json.apache_proxy_enabled === true || json.apache_proxy_enabled === 'true';
+
+            if (apacheEnabled) {
+                var fqdn = json.apache_fqdn || json.fqdn || json.hostname || 'localhost';
+                return 'https://' + fqdn + '/';
+            }
+
+            var port = '5011';
+            var host = '';
+
+            if (json.web_https) {
+                var parts = json.web_https.match(/^(.+):(\d+)$/);
+                if (parts) {
+                    if (parts[1] !== '0.0.0.0') { host = parts[1]; }
+                    port = parts[2];
+                }
+            }
+
+            if (!host) {
+                host = json.gateway_ip || json.hostname || 'localhost';
+            }
+
+            return 'https://' + host + ':' + port + '/';
+        })();
+
+        fn.piholeFallbackUrl = fallbackUrl;
+
         cardPanel.add(Ext.create('Ext.panel.Panel', {
             cls:        'as-page-panel app-cappysan-pi-hole',
             border:     false,
@@ -113,62 +141,25 @@ Ext.define('AS.ARC.apps.pihole.core', {
             autoScroll: true,
             defaults:   { anchor: '100%' },
             items: [{
-                xtype:  'fieldset',
-                title:  _S('PIHOLE', 'SECTION_LINK'),
+                xtype:    'fieldset',
+                title:    _S('PIHOLE', 'SECTION_LINK'),
                 defaults: { anchor: '100%' },
                 items: [{
-                    xtype:  'fieldcontainer',
-                    layout: 'hbox',
-                    items: [{
-                        xtype:  'displayfield',
-                        itemId: 'piholeLink',
-                        value:  (function() {
-                            if (json.web_url_override) {
-                                return '<a href="' + json.web_url_override + '" target="_blank">' + _S('PIHOLE', 'LINK_OPEN') + '</a>';
-                            }
-
-                            var apacheEnabled = json.apache_proxy_enabled === true || json.apache_proxy_enabled === 'true';
-
-                            if (apacheEnabled) {
-                                var fqdn = json.apache_fqdn || json.fqdn || json.hostname || 'localhost';
-                                return '<a href="https://' + fqdn + '/" target="_blank">' + _S('PIHOLE', 'LINK_OPEN') + '</a>';
-                            }
-
-                            var port = '5011';
-                            var host = '';
-
-                            if (json.web_https) {
-                                var parts = json.web_https.match(/^(.+):(\d+)$/);
-                                if (parts) {
-                                    if (parts[1] !== '0.0.0.0') { host = parts[1]; }
-                                    port = parts[2];
-                                }
-                            }
-
-                            if (!host) {
-                                host = json.gateway_ip || json.hostname || 'localhost';
-                            }
-
-                            return '<a href="https://' + host + ':' + port + '/" target="_blank">' + _S('PIHOLE', 'LINK_OPEN') + '</a>';
-                        })(),
-                        margin: '0 10 0 0'
-                    }, {
-                        xtype:     'textfield',
-                        itemId:    'piholeLinkOverride',
-                        emptyText: _S('PIHOLE', 'LINK_OVERRIDE_HINT'),
-                        flex:      1,
-                        value:     json.web_url_override || '',
-                        listeners: {
-                            change: function (field, newVal) {
-                                var linkField = fn.win.down('#piholeLink');
-                                if (linkField) {
-                                    if (newVal) {
-                                        linkField.setValue('<a href="' + newVal + '" target="_blank">' + _S('PIHOLE', 'LINK_OPEN') + '</a>');
-                                    }
-                                }
-                            }
-                        }
-                    }]
+                    xtype:      'textfield',
+                    itemId:     'piholeLinkOverride',
+                    fieldLabel: AS.ARC.util.fontToBold(_S('PIHOLE', 'LINK_OVERRIDE_LABEL')),
+                    labelWidth: labelWidth,
+                    value:      json.web_url_override || '',
+                    listeners: {
+                        change: function () { fn.updatePiholeLink(); }
+                    }
+                }, {
+                    xtype:  'displayfield',
+                    itemId: 'piholeLink',
+                    value:  '<a href="' + (json.web_url_override || fallbackUrl) + '" target="_blank">' + _S('PIHOLE', 'LINK_OPEN') + '</a>'
+                }, {
+                    xtype: 'displayfield',
+                    value: _S('PIHOLE', 'LINK_OVERRIDE_DESC')
                 }]
             }, {
                 xtype:    'fieldset',
@@ -183,13 +174,27 @@ Ext.define('AS.ARC.apps.pihole.core', {
                     emptyText:  'Etc/GMT',
                     value:      json.tz || ''
                 }, {
-                    xtype:      'textfield',
+                    xtype:      'triggerfield',
                     inputType:  'password',
                     fieldLabel: AS.ARC.util.fontToBold(_S('PIHOLE', 'LABEL_PASSWORD')),
                     labelWidth: labelWidth,
                     itemId:     'settingsPassword',
                     anchor:     '100%',
-                    value:      json.web_password || ''
+                    value:      json.web_password || '',
+                    triggerCls: 'pihole-password-trigger pihole-password-trigger-hidden',
+                    passwordVisible: false,
+                    onTriggerClick: function () {
+                        var field = this;
+                        field.passwordVisible = !field.passwordVisible;
+                        if (field.inputEl) {
+                            field.inputEl.dom.type = field.passwordVisible ? 'text' : 'password';
+                        }
+                        var trigger = field.triggerEl ? field.triggerEl.item(0) : null;
+                        if (trigger) {
+                            trigger.removeCls(['pihole-password-trigger-hidden', 'pihole-password-trigger-visible']);
+                            trigger.addCls(field.passwordVisible ? 'pihole-password-trigger-visible' : 'pihole-password-trigger-hidden');
+                        }
+                    }
                 }, {
                     xtype:      'displayfield',
                     labelWidth: labelWidth,
@@ -260,6 +265,19 @@ Ext.define('AS.ARC.apps.pihole.core', {
                 ]
             }]
         }));
+    },
+
+    updatePiholeLink: function () {
+        var fn          = this,
+            linkField   = fn.win.down('#piholeLink'),
+            urlOverride = fn.win.down('#piholeLinkOverride');
+
+        if (!linkField) { return; }
+
+        var override = urlOverride ? urlOverride.getValue() : '',
+            url       = override || fn.piholeFallbackUrl || 'https://localhost/';
+
+        linkField.setValue('<a href="' + url + '" target="_blank">' + _S('PIHOLE', 'LINK_OPEN') + '</a>');
     },
 
     saveSettingsTab: function () {
