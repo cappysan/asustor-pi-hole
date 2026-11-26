@@ -207,7 +207,8 @@ def get_settings():
     return {
         'success':              True,
         'tz':                   d.get('TZ', ''),
-        'web_password':         d.get('FTLCONF_webserver_api_password', ''),
+        # Never send the password back to the browser, only whether it is set
+        'web_password_set':     bool(d.get('FTLCONF_webserver_api_password', '')),
         'web_http':             d.get('WEB_HTTP', ''),
         'web_https':            d.get('WEB_HTTPS', ''),
         'tls_validity':         tls_validity,
@@ -255,6 +256,10 @@ def set_settings(params):
         'DHCP_PASSTHROUGH':               dhcp,
         'WEB_URL_OVERRIDE':               param(params, 'web_url_override'),
     }
+
+    # An empty password means "unchanged": keep the current one
+    if not updates['FTLCONF_webserver_api_password']:
+        del updates['FTLCONF_webserver_api_password']
 
     os.makedirs(CFG_DIR, exist_ok=True)
     rewrite_custom_env(CUSTOM_ENV, updates)

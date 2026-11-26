@@ -174,27 +174,14 @@ Ext.define('AS.ARC.apps.pihole.core', {
                     emptyText:  'Etc/GMT',
                     value:      json.tz || ''
                 }, {
-                    xtype:      'triggerfield',
+                    xtype:      'textfield',
                     inputType:  'password',
                     fieldLabel: AS.ARC.util.fontToBold(_S('PIHOLE', 'LABEL_PASSWORD')),
                     labelWidth: labelWidth,
                     itemId:     'settingsPassword',
                     anchor:     '100%',
-                    value:      json.web_password || '',
-                    triggerCls: 'pihole-password-trigger pihole-password-trigger-hidden',
-                    passwordVisible: false,
-                    onTriggerClick: function () {
-                        var field = this;
-                        field.passwordVisible = !field.passwordVisible;
-                        if (field.inputEl) {
-                            field.inputEl.dom.type = field.passwordVisible ? 'text' : 'password';
-                        }
-                        var trigger = field.triggerEl ? field.triggerEl.item(0) : null;
-                        if (trigger) {
-                            trigger.removeCls(['pihole-password-trigger-hidden', 'pihole-password-trigger-visible']);
-                            trigger.addCls(field.passwordVisible ? 'pihole-password-trigger-visible' : 'pihole-password-trigger-hidden');
-                        }
-                    }
+                    value:      '',
+                    emptyText:  json.web_password_set ? _S('PIHOLE', 'HINT_PASSWORD_UNCHANGED') : ''
                 }, {
                     xtype:      'displayfield',
                     labelWidth: labelWidth,

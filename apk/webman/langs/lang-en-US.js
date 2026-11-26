@@ -15,6 +15,7 @@ _AS_STRINGS.PIHOLE.LINK_OVERRIDE_LABEL = 'URL override';
 _AS_STRINGS.PIHOLE.LINK_OVERRIDE_DESC  = 'This setting enables you to specify a canonical URL to quickly open the pi-hole interface. If empty, it will be calculated from other values.';
 _AS_STRINGS.PIHOLE.LABEL_TIMEZONE   = 'Timezone';
 _AS_STRINGS.PIHOLE.LABEL_PASSWORD   = 'Web password';
+_AS_STRINGS.PIHOLE.HINT_PASSWORD_UNCHANGED = 'Unchanged. Type a new password to replace it';
 _AS_STRINGS.PIHOLE.WARN_PASSWORD_PLAINTEXT = '<span style="color:#a32d2d;">Warning: The password is stored in plaintext.</span>';
 _AS_STRINGS.PIHOLE.LABEL_TLS_VALIDITY       = 'Use internal Pi-hole TLS certificate';
 _AS_STRINGS.PIHOLE.DESC_TLS_VALIDITY        = '<span style="color:#000000;font-size:12px;">When enabled, Pi-hole will use its self-signed certificates.</span>';
