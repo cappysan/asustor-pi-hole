@@ -10,19 +10,13 @@
     "maintainer": "Cappysan",
     "name": "pi-hole",
     "package": "cappysan-pi-hole",
-    "version": "2026.6.0-r73",
+    "version": "2026.11.0-r79",
     "developer": "pi-hole",
-    "website": "https://gitlab.com/cappysan/asustor/pi-hole"
+    "website": "https://asustor.cappysan.dev"
   },
   "register": {
-    "share-folder": [
-      {
-        "name": "Configuration",
-        "description": "Application configuration"
-      }
-    ],
     "boot-priority": {
-      "comment": "docker-ce start order is 65, and persistence is 60.",
+      "comment": "docker-ce start order is 65",
       "start-order": 67,
       "stop-order": 33
     },

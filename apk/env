@@ -9,7 +9,7 @@ WHAT=Pi-Hole
 
 # User
 # ====
-export HOME=/share/Configuration/pi-hole
+export HOME=/root
 APKG_USER=admin
 APKG_GROUP=root
 

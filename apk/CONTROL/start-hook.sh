@@ -6,26 +6,36 @@
 cd ${APKG_PKG_DIR:-/nonexistent} || exit 1
 . ${APKG_PKG_DIR}/env
 
-# Env
-# ===
-# Beware of symlinks
-cat ${APKG_CFG_DIR}/custom.env ${APKG_PKG_DIR}/version > ${APKG_CFG_DIR}/.env
-chmod 640 ${APKG_CFG_DIR}/.env ${APKG_CFG_DIR}/custom.env
+# Data
+# ====
+# /volumeX/.@cappysan-pi-hole, on the volume of the package, never removed
+DATA_DIR=$(/usr/local/bin/python3 ${APKG_PKG_DIR}/CONTROL/settings.py data-dir 2>&1) || {
+  logger "[${WHAT}] Error: ${DATA_DIR}"
+  exit 1
+}
+mkdir -p ${DATA_DIR}/etc/pihole ${DATA_DIR}/etc/dnsmasq.d
 
 
-# Dependencies
-# ============
-# Apache calls certbot and persistence, cancel the Apache no reload policy
-export DOCKER_RELOAD=1
-export CERTBOT_RELOAD=0
-/usr/local/AppCentral/cappysan-apache/CONTROL/start-stop.sh reload
+# Container
+# =========
+# compose.yml and .env, written in the package folder from compose.yml.dist and env.dist
+# and the settings of the ADM application (/usr/etc/cappysan.conf, section [PIHOLE]),
+# cf: CONTROL/settings.py
+/usr/local/bin/python3 ${APKG_PKG_DIR}/CONTROL/settings.py secure
+/usr/local/bin/python3 ${APKG_PKG_DIR}/CONTROL/settings.py write || exit 1
+
+
+# Certbot
+# =======
+# Deploy hook, restarts Pi-hole with the renewed certificate
+/usr/local/bin/python3 ${APKG_PKG_DIR}/CONTROL/settings.py certbot-register
 
 
 # SSL
 # ===
 # Copy the current SSL to pihole
 # Certificate can be other than Asustor or Certbot
-cd ${APKG_CFG_DIR:-/nonexistent} || exit 1
+cd ${DATA_DIR} || exit 1
 if test -f /usr/builtin/etc/certificate/ssl.pem; then
   cp -f /usr/builtin/etc/certificate/ssl.pem etc/pihole/tls.pem
 elif test -f /usr/builtin/etc/certificate/ssl.chain; then

@@ -11,19 +11,13 @@ import subprocess
 import sys
 from urllib.parse import parse_qs
 
+sys.path.insert(0, '/usr/local/AppCentral/cappysan-pi-hole/CONTROL')
+import settings  # noqa: E402
+
+
 REQUEST_METHOD = os.environ.get('REQUEST_METHOD', '')
 QUERY_STRING   = os.environ.get('QUERY_STRING', '')
 CONTENT_LENGTH = os.environ.get('CONTENT_LENGTH', '')
-APKG_CFG_DIR   = os.environ.get('APKG_CFG_DIR', '')
-
-CFG_DIR                = APKG_CFG_DIR or '/share/Configuration/pi-hole'
-CUSTOM_ENV             = os.path.join(CFG_DIR, 'custom.env')
-APACHE_SITES_AVAILABLE = os.path.join(CFG_DIR, 'deps.d', 'apache', 'sites-available')
-APACHE_SITES_ENABLED   = os.path.join(CFG_DIR, 'deps.d', 'apache', 'sites-enabled')
-APACHE_CONF_AVAILABLE  = os.path.join(APACHE_SITES_AVAILABLE, 'pi-hole.conf')
-APACHE_CONF_ENABLED    = os.path.join(APACHE_SITES_ENABLED, 'pi-hole.conf')
-APACHE_CONF_TEMPLATE   = '/usr/local/AppCentral/cappysan-pi-hole/CONTROL/apache.conf'
-COMPOSE_YML            = os.path.join(CFG_DIR, 'compose.yml')
 
 PIHOLE_CONTROL = '/usr/local/AppCentral/cappysan-pi-hole/CONTROL/start-stop.sh'
 
@@ -58,97 +52,6 @@ def respond(data):
 
 def truthy(v):
     return str(v).strip().lower() in ('true', '1', 'yes', 'on')
-
-
-def parse_custom_env(path):
-    data = {}
-    try:
-        with open(path) as f:
-            for line in f:
-                s = line.strip()
-                if not s or s.startswith('#'):
-                    continue
-                m = re.match(r'^\s*([A-Za-z0-9_]+)\s*[:=]\s*(.*)$', line)
-                if m:
-                    data[m.group(1)] = m.group(2).strip().strip("'").strip('"')
-    except Exception:
-        pass
-    return data
-
-
-def rewrite_custom_env(path, updates):
-    try:
-        with open(path) as f:
-            lines = f.readlines()
-    except Exception:
-        lines = []
-
-    def render(key, val):
-        if key.startswith('FTLCONF_'):
-            return '%s: %s\n' % (key, val)
-        return '%s=%s\n' % (key, val)
-
-    seen = set()
-    out = []
-    for line in lines:
-        m = re.match(r'^\s*([A-Za-z0-9_]+)\s*[:=]', line)
-        if m and m.group(1) in updates:
-            key = m.group(1)
-            out.append(render(key, updates[key]))
-            seen.add(key)
-        else:
-            out.append(line)
-
-    for key, val in updates.items():
-        if key not in seen:
-            if out and not out[-1].endswith('\n'):
-                out[-1] = out[-1] + '\n'
-            out.append(render(key, val))
-
-    with open(path, 'w') as f:
-        f.writelines(out)
-    try:
-        os.chmod(path, 0o640)
-    except Exception:
-        pass
-
-
-def toggle_compose_dhcp(path, enabled):
-    try:
-        with open(path) as f:
-            src = f.read()
-    except Exception:
-        return
-
-    def toggle(text, marker_re, enable):
-        def repl(m):
-            line = m.group(0)
-            stripped = line.lstrip()
-            indent = line[:len(line) - len(stripped)]
-            if enable:
-                return indent + re.sub(r'^#\s?', '', stripped)
-            if stripped.startswith('#'):
-                return line
-            return indent + '# ' + stripped
-        return re.sub(marker_re, repl, text, flags=re.MULTILINE)
-
-    src = toggle(src, r'^[ \t]*#?\s*-\s*"?67:67/udp"?.*$', enabled)
-    src = toggle(src, r'^[ \t]*#?\s*-\s*NET_ADMIN\s*$', enabled)
-
-    with open(path, 'w') as f:
-        f.write(src)
-
-
-def read_define(path, key):
-    try:
-        with open(path) as f:
-            for line in f:
-                m = re.match(r'^Define\s+' + re.escape(key) + r'\s+(.+)$', line.strip())
-                if m:
-                    return m.group(1).strip()
-    except Exception:
-        pass
-    return ''
 
 
 def get_lan_info():
@@ -188,8 +91,42 @@ def run_control(path, arg):
         return False
 
 
+def host_dhcp_server():
+    """Name of a NAS process serving DHCP (UDP port 67), such as the DHCP server of ADM,
+    or '' when there is none. The docker-proxy of the Pi-hole DHCP passthrough is
+    ignored, and so is Pi-hole itself, which runs in its own network namespace."""
+    inodes = set()
+    for path in ('/proc/net/udp', '/proc/net/udp6'):
+        try:
+            with open(path) as f:
+                next(f)
+                for line in f:
+                    cols = line.split()
+                    if cols[1].rsplit(':', 1)[1] == '0043':
+                        inodes.add(cols[9])
+        except Exception:
+            pass
+    if not inodes:
+        return ''
+    for pid in os.listdir('/proc'):
+        if not pid.isdigit():
+            continue
+        try:
+            for fd in os.listdir('/proc/%s/fd' % pid):
+                link = os.readlink('/proc/%s/fd/%s' % (pid, fd))
+                if link.startswith('socket:[') and link[8:-1] in inodes:
+                    with open('/proc/%s/comm' % pid) as f:
+                        name = f.read().strip()
+                    if name != 'docker-proxy':
+                        return name
+                    break
+        except Exception:
+            pass
+    return ''
+
+
 def get_settings():
-    d = parse_custom_env(CUSTOM_ENV)
+    d = settings.get_all()
 
     hostname = ''
     fqdn = ''
@@ -213,34 +150,12 @@ def get_settings():
         'web_https':            d.get('WEB_HTTPS', ''),
         'tls_validity':         tls_validity,
         'dhcp_passthrough':     truthy(d.get('DHCP_PASSTHROUGH', 'false')),
-        'web_url_override':     d.get('WEB_URL_OVERRIDE', ''),
-        'apache_proxy_enabled': os.path.isfile(APACHE_CONF_AVAILABLE),
+        'host_dhcp':            host_dhcp_server(),
         'hostname':             hostname,
         'fqdn':                 fqdn,
         'lan_ips':              lan_ips,
         'lan_status':           lan_status,
         'gateway_ip':           gateway_ip,
-    }
-
-
-def get_apache():
-    hostname = 'pi-hole'
-    fqdn     = '${hostname}.${domain}'
-    redirect = 'https://${server_fqdn}/'
-    proxy_to = 'https://127.0.0.1:5011/'
-
-    if os.path.isfile(APACHE_CONF_AVAILABLE):
-        hostname = read_define(APACHE_CONF_AVAILABLE, 'hostname') or hostname
-        fqdn     = read_define(APACHE_CONF_AVAILABLE, 'server_fqdn') or fqdn
-        redirect = read_define(APACHE_CONF_AVAILABLE, 'redirect_to') or redirect
-        proxy_to = read_define(APACHE_CONF_AVAILABLE, 'proxy_to') or proxy_to
-
-    return {
-        'success':            True,
-        'apache_hostname':    hostname,
-        'apache_fqdn':        fqdn,
-        'apache_redirect_to': redirect,
-        'apache_proxy_to':    proxy_to,
     }
 
 
@@ -254,62 +169,14 @@ def set_settings(params):
         'FTLCONF_webserver_api_password': param(params, 'web_password'),
         'FTLCONF_webserver_tls_validity': param(params, 'tls_validity', '0'),
         'DHCP_PASSTHROUGH':               dhcp,
-        'WEB_URL_OVERRIDE':               param(params, 'web_url_override'),
     }
 
     # An empty password means "unchanged": keep the current one
     if not updates['FTLCONF_webserver_api_password']:
         del updates['FTLCONF_webserver_api_password']
 
-    os.makedirs(CFG_DIR, exist_ok=True)
-    rewrite_custom_env(CUSTOM_ENV, updates)
-    toggle_compose_dhcp(COMPOSE_YML, truthy(dhcp))
-
-    return {'success': True}
-
-
-def set_apache(params):
-    hostname = param(params, 'apache_hostname') or 'pi-hole'
-    fqdn     = param(params, 'apache_fqdn') or '${hostname}.${domain}'
-    redirect = param(params, 'apache_redirect_to') or 'https://${server_fqdn}/'
-    proxy_to = param(params, 'apache_proxy_to') or 'https://127.0.0.1:5011/'
-
-    os.makedirs(APACHE_SITES_AVAILABLE, exist_ok=True)
-    if not os.path.isfile(APACHE_CONF_AVAILABLE) and os.path.isfile(APACHE_CONF_TEMPLATE):
-        with open(APACHE_CONF_TEMPLATE) as src, open(APACHE_CONF_AVAILABLE, 'w') as dst:
-            dst.write(src.read())
-
-    try:
-        with open(APACHE_CONF_AVAILABLE) as f:
-            lines = f.readlines()
-    except Exception:
-        lines = []
-
-    out = []
-    for line in lines:
-        if line.startswith('Define hostname '):
-            out.append('Define hostname    %s\n' % hostname)
-        elif line.startswith('Define server_fqdn '):
-            out.append('Define server_fqdn %s\n' % fqdn)
-        elif line.startswith('Define redirect_to '):
-            out.append('Define redirect_to %s\n' % redirect)
-        elif line.startswith('Define proxy_to '):
-            out.append('Define proxy_to    %s\n' % proxy_to)
-        else:
-            out.append(line)
-
-    with open(APACHE_CONF_AVAILABLE, 'w') as f:
-        f.writelines(out)
-
-    os.makedirs(APACHE_SITES_ENABLED, exist_ok=True)
-    try:
-        os.remove(APACHE_CONF_ENABLED)
-    except Exception:
-        pass
-    try:
-        os.symlink(os.path.join('..', 'sites-available', 'pi-hole.conf'), APACHE_CONF_ENABLED)
-    except Exception:
-        pass
+    # compose.yml is written again with the DHCP setting when Pi-hole restarts
+    settings.set_values(updates)
 
     return {'success': True}
 
@@ -321,28 +188,50 @@ def restart_pihole():
     return {'success': True}
 
 
+# Uptime
+# ======
+DOCKER_CANDIDATES = ['/usr/local/AppCentral/docker-ce/bin/docker', '/usr/local/bin/docker', '/usr/bin/docker']
+
+
+def daemon_uptime():
+    """Seconds since the pihole container started, or -1 when it is not running."""
+    import calendar, time
+    docker = next((p for p in DOCKER_CANDIDATES if os.path.isfile(p)), None)
+    if not docker:
+        return -1
+    try:
+        out = subprocess.run([docker, 'inspect', '-f', '{{.State.Running}} {{.State.StartedAt}}', 'pihole'],
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5).stdout.decode().split()
+        if len(out) != 2 or out[0] != 'true':
+            return -1
+        # e.g. 2026-11-27T19:52:01.123456789Z
+        started = calendar.timegm(time.strptime(out[1][:19], '%Y-%m-%dT%H:%M:%S'))
+        return max(0, int(time.time() - started))
+    except Exception:
+        return -1
+
+
 PARAMS = get_params()
 ACT    = param(PARAMS, 'act')
 TAB    = param(PARAMS, 'tab')
 
 if ACT == 'get':
     if TAB == 'settings':
-        respond(get_settings())
-    elif TAB == 'apache':
-        respond(get_apache())
+        respond(dict(get_settings(), uptime=daemon_uptime()))
     else:
         respond({'success': True})
 
 elif ACT == 'set':
     if TAB == 'settings':
         respond(set_settings(PARAMS))
-    elif TAB == 'apache':
-        respond(set_apache(PARAMS))
     else:
         respond({'success': True})
 
 elif ACT == 'restart':
     respond(restart_pihole())
+
+elif ACT == 'status':
+    respond({'success': True, 'uptime': daemon_uptime()})
 
 else:
     respond({'success': False, 'error_code': 400, 'error_msg': 'Unknown action'})

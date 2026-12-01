@@ -1,1 +1,10 @@
-Configure your DNS and DHCP with the help of pi-hole project.
+# Changelog
+
+Changes relevant to the users of Cappysan's Asustor Pi-Hole APK are documented here.
+
+
+## 2026.11.0-r79 - 2026-12-01
+
+### Added
+
+- Changelog.

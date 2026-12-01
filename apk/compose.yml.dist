@@ -15,8 +15,9 @@ services:
       - ${WEB_HTTP:-0.0.0.0:5010}:80/tcp # HTTP
       - ${WEB_HTTPS:-0.0.0.0:5011}:443/tcp # HTTPS
     volumes:
-      - /share/Configuration/pi-hole/etc/pihole/:/etc/pihole/
-      - /share/Configuration/pi-hole/etc/dnsmasq.d/:/etc/dnsmasq.d/
+      # DATA_DIR: /volumeX/.@cappysan-pi-hole, on the volume of the package, cf: CONTROL/settings.py
+      - ${DATA_DIR}/etc/pihole/:/etc/pihole/
+      - ${DATA_DIR}/etc/dnsmasq.d/:/etc/dnsmasq.d/
     cap_add:
       # Required if you are using Pi-hole as your DHCP server
       # - NET_ADMIN

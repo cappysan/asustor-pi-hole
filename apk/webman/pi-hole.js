@@ -31,68 +31,42 @@ Ext.define('AS.ARC.apps.pihole.core', {
             listeners: {
                 afterrender: function (win) {
                     win.header.items.items[1].hide();
-                    fn.navGrid.getSelectionModel().select(0);
+                    fn.loadSettings();
+                },
+                // Unsaved settings: ask before closing
+                beforeclose: function (win) {
+                    if (fn._closeConfirmed || !fn.win.down('#settingsTz')) { return true; }
+                    if (!fn.settingsChanged(fn.settingsValues())) { return true; }
+                    fn.confirmLeave(function () { fn._closeConfirmed = true; win.close(); });
+                    return false;
+                },
+                close: function () {
+                    fn.stopStatus();
                 }
             }
         });
     },
 
-    getNavGrid: function () {
-        var fn = this;
-
-        fn.navGrid = Ext.create('Ext.grid.Panel', {
-            itemId: 'navGrid',
-            store: Ext.create('Ext.data.ArrayStore', {
-                fields: ['title', 'tabId'],
-                data: [
-                    [_S('PIHOLE', 'TAB_SETTINGS'), 'settings'],
-                    [_S('PIHOLE', 'TAB_APACHE'),   'apache']
-                ]
-            }),
-            hideHeaders: true,
-            height:      '100%',
-            border:      false,
-            columns: [{
-                flex:     1,
-                renderer: function (v, metadata, record) {
-                    var icons = {
-                        settings: AS.ARC.util.fixDc('/apps/cappysan-pi-hole/images/icon-fn-settings.png'),
-                        apache:   AS.ARC.util.fixDc('/apps/cappysan-pi-hole/images/icon-fn-apache.png')
-                    };
-                    var iconUrl = icons[record.data.tabId] || icons.settings;
-                    return '<div class="fn-block">' +
-                           '<div class="fn-icon" style="background-image:url(' + iconUrl + ');background-repeat:no-repeat;background-position:center center;background-size:contain;"></div>' +
-                           '<div class="fn-title" style="width:130px;opacity:1;">' + record.data.title + '</div>' +
-                           '<div class="x-clear"></div>' +
-                           '</div>';
-                }
-            }],
-            listeners: {
-                selectionchange: function (model, selections) {
-                    if (selections.length > 0) {
-                        fn.switchTab(selections[0].get('tabId'));
-                    }
-                }
-            }
-        });
-
-        return fn.navGrid;
-    },
-
-    switchTab: function (tabId) {
+    loadSettings: function () {
         var fn        = this,
             cardPanel = fn.win.down('#cardPanel');
 
+        fn.stopStatus();
         fn.win.el.mask(_S('COMMON', 'LOADING'));
 
         AS.ARC.ajax({
-            url:    AS.ARC.util.getApiUrlWithSid(fn.apiUrl, { act: 'get', tab: tabId }),
+            url:    AS.ARC.util.getApiUrlWithSid(fn.apiUrl, { act: 'get', tab: 'settings' }),
             method: 'post',
             success: function (json) {
                 fn.win.el.unmask();
                 cardPanel.removeAll();
-                if (tabId === 'settings') { fn.renderSettingsTab(cardPanel, json); }
-                if (tabId === 'apache')   { fn.renderApacheTab(cardPanel, json); }
+                fn.renderSettingsTab(cardPanel, json);
+                fn.startStatus();
+                if (fn._pendingTip) {
+                    var tip = fn._pendingTip;
+                    fn._pendingTip = null;
+                    Ext.defer(function () { fn.showStatusTip(tip); }, 100);
+                }
             },
             failure: function (json) {
                 fn.win.el.unmask();
@@ -101,38 +75,12 @@ Ext.define('AS.ARC.apps.pihole.core', {
         });
     },
 
-    /* ── Settings tab ───────────────────────────────────────────────────── */
+    /* ── Settings ───────────────────────────────────────────────────────── */
     renderSettingsTab: function (cardPanel, json) {
         var fn         = this,
             labelWidth = 160;
 
-        var fallbackUrl = (function () {
-            var apacheEnabled = json.apache_proxy_enabled === true || json.apache_proxy_enabled === 'true';
-
-            if (apacheEnabled) {
-                var fqdn = json.apache_fqdn || json.fqdn || json.hostname || 'localhost';
-                return 'https://' + fqdn + '/';
-            }
-
-            var port = '5011';
-            var host = '';
-
-            if (json.web_https) {
-                var parts = json.web_https.match(/^(.+):(\d+)$/);
-                if (parts) {
-                    if (parts[1] !== '0.0.0.0') { host = parts[1]; }
-                    port = parts[2];
-                }
-            }
-
-            if (!host) {
-                host = json.gateway_ip || json.hostname || 'localhost';
-            }
-
-            return 'https://' + host + ':' + port + '/';
-        })();
-
-        fn.piholeFallbackUrl = fallbackUrl;
+        fn._settingsJson = json;
 
         cardPanel.add(Ext.create('Ext.panel.Panel', {
             cls:        'as-page-panel app-cappysan-pi-hole',
@@ -140,28 +88,7 @@ Ext.define('AS.ARC.apps.pihole.core', {
             layout:     'anchor',
             autoScroll: true,
             defaults:   { anchor: '100%' },
-            items: [{
-                xtype:    'fieldset',
-                title:    _S('PIHOLE', 'SECTION_LINK'),
-                defaults: { anchor: '100%' },
-                items: [{
-                    xtype:      'textfield',
-                    itemId:     'piholeLinkOverride',
-                    fieldLabel: AS.ARC.util.fontToBold(_S('PIHOLE', 'LINK_OVERRIDE_LABEL')),
-                    labelWidth: labelWidth,
-                    value:      json.web_url_override || '',
-                    listeners: {
-                        change: function () { fn.updatePiholeLink(); }
-                    }
-                }, {
-                    xtype:  'displayfield',
-                    itemId: 'piholeLink',
-                    value:  '<a href="' + (json.web_url_override || fallbackUrl) + '" target="_blank">' + _S('PIHOLE', 'LINK_OPEN') + '</a>'
-                }, {
-                    xtype: 'displayfield',
-                    value: _S('PIHOLE', 'LINK_OVERRIDE_DESC')
-                }]
-            }, {
+            items: [fn.statusBoxConfig(json.uptime), {
                 xtype:    'fieldset',
                 title:    _S('PIHOLE', 'SECTION_GENERAL'),
                 defaults: { anchor: '100%', msgTarget: AS.ARC.config.msgTarget },
@@ -202,6 +129,8 @@ Ext.define('AS.ARC.apps.pihole.core', {
                     xtype:      'displayfield',
                     labelWidth: labelWidth,
                     hideLabel:  true,
+                    // ADM notice style
+                    cls:        'note-string',
                     value:      _S('PIHOLE', 'DESC_TLS_VALIDITY')
                 }]
             }, {
@@ -214,7 +143,8 @@ Ext.define('AS.ARC.apps.pihole.core', {
                     labelWidth: labelWidth,
                     itemId:     'settingsHttp',
                     anchor:     '100%',
-                    emptyText:  '0.0.0.0:5010',
+                    // Empty: the default address
+                    emptyText:  Ext.String.format(_S('PIHOLE', 'HINT_DEFAULT'), fn.DEFAULT_HTTP),
                     value:      json.web_http || ''
                 }, {
                     xtype:      'textfield',
@@ -222,14 +152,22 @@ Ext.define('AS.ARC.apps.pihole.core', {
                     labelWidth: labelWidth,
                     itemId:     'settingsHttps',
                     anchor:     '100%',
-                    emptyText:  '0.0.0.0:5011',
+                    emptyText:  Ext.String.format(_S('PIHOLE', 'HINT_DEFAULT'), fn.DEFAULT_HTTPS),
                     value:      json.web_https || ''
                 }, {
                     xtype:      'checkbox',
                     fieldLabel: AS.ARC.util.fontToBold(_S('PIHOLE', 'LABEL_DHCP')),
                     labelWidth: labelWidth,
                     itemId:     'settingsDhcp',
-                    checked:    json.dhcp_passthrough === true || json.dhcp_passthrough === 'true'
+                    // Disabled while the DHCP server of ADM is active
+                    disabled:   !!json.host_dhcp,
+                    checked:    !json.host_dhcp && fn.storedDhcp(json)
+                }, {
+                    xtype:      'displayfield',
+                    hideLabel:  true,
+                    hidden:     !json.host_dhcp,
+                    cls:        'warning-string',
+                    value:      _S('PIHOLE', 'WARN_ADM_DHCP')
                 }]
             }],
             dockedItems: [{
@@ -237,13 +175,8 @@ Ext.define('AS.ARC.apps.pihole.core', {
                 dock:  'bottom',
                 ui:    'footer',
                 items: [
+                    { xtype: 'displayfield', itemId: 'statusTip', width: 350, hidden: true, value: '' },
                     { xtype: 'component', flex: 1 },
-                    {
-                        xtype:   'button',
-                        text:    _S('PIHOLE', 'BTN_RESTART'),
-                        cls:     'pihole-btn-white',
-                        handler: function () { fn.restartContainer(); }
-                    },
                     {
                         xtype:   'button',
                         text:    _S('COMMON', 'APPLY'),
@@ -254,162 +187,216 @@ Ext.define('AS.ARC.apps.pihole.core', {
         }));
     },
 
-    updatePiholeLink: function () {
-        var fn          = this,
-            linkField   = fn.win.down('#piholeLink'),
-            urlOverride = fn.win.down('#piholeLinkOverride');
-
-        if (!linkField) { return; }
-
-        var override = urlOverride ? urlOverride.getValue() : '',
-            url       = override || fn.piholeFallbackUrl || 'https://localhost/';
-
-        linkField.setValue('<a href="' + url + '" target="_blank">' + _S('PIHOLE', 'LINK_OPEN') + '</a>');
+    storedDhcp: function (json) {
+        return json.dhcp_passthrough === true || json.dhcp_passthrough === 'true';
     },
 
+    DEFAULT_HTTP:  '0.0.0.0:5010',
+    DEFAULT_HTTPS: '0.0.0.0:5011',
+
+    settingsValues: function () {
+        var fn       = this,
+            get      = function (id) { return fn.win.down('#' + id); },
+            tz       = get('settingsTz'),
+            password = get('settingsPassword'),
+            http     = get('settingsHttp'),
+            https    = get('settingsHttps'),
+            tls      = get('settingsTlsValidity'),
+            dhcp     = get('settingsDhcp');
+        return {
+            tz:               tz       ? (tz.getValue() || 'Etc/GMT') : 'Etc/GMT',
+            web_password:     password ? password.getValue() : '',
+            web_http:         (http  && Ext.String.trim(http.getValue()))  || fn.DEFAULT_HTTP,
+            web_https:        (https && Ext.String.trim(https.getValue())) || fn.DEFAULT_HTTPS,
+            tls_validity:     tls      ? (tls.getValue() ? '1' : '0') : '0',
+            dhcp_passthrough: dhcp     ? (dhcp.getValue() ? 'true' : 'false') : 'false'
+        };
+    },
+
+    settingsChanged: function (v) {
+        var json = this._settingsJson || {};
+        return v.web_password !== '' ||
+               v.tz        !== (json.tz || 'Etc/GMT') ||
+               v.web_http  !== (json.web_http  || this.DEFAULT_HTTP) ||
+               v.web_https !== (json.web_https || this.DEFAULT_HTTPS) ||
+               v.tls_validity !== ((json.tls_validity === 1 || json.tls_validity === '1') ? '1' : '0') ||
+               v.dhcp_passthrough !== ((!json.host_dhcp && this.storedDhcp(json)) ? 'true' : 'false');
+    },
+
+    // Apply saves the settings, then restarts Pi-hole to apply them
     saveSettingsTab: function () {
-        var fn          = this,
-            tz          = fn.win.down('#settingsTz'),
-            password    = fn.win.down('#settingsPassword'),
-            http        = fn.win.down('#settingsHttp'),
-            https       = fn.win.down('#settingsHttps'),
-            tls         = fn.win.down('#settingsTlsValidity'),
-            dhcp        = fn.win.down('#settingsDhcp'),
-            urlOverride = fn.win.down('#piholeLinkOverride');
+        var fn     = this,
+            values = fn.settingsValues();
+
+        if (!fn.settingsChanged(values)) {
+            fn.showStatusTip('unchanged');
+            return;
+        }
+
+        var failure = function (json) {
+            fn.win.el.unmask();
+            AS.ARC.util.showMsgWindow({ 5000: _S('COMMON', 'SESSION_TIMEOUT') }, json, fn.win);
+        };
 
         fn.win.el.mask(_S('COMMON', 'APPLYING'));
         AS.ARC.ajax({
             url:    AS.ARC.util.getApiUrlWithSid(fn.apiUrl, { act: 'set', tab: 'settings' }),
             method: 'post',
-            params: {
-                tz:                tz          ? (tz.getValue() || 'Etc/GMT') : 'Etc/GMT',
-                web_password:      password    ? password.getValue() : '',
-                web_http:          http        ? http.getValue()     : '',
-                web_https:         https       ? https.getValue()    : '',
-                tls_validity:      tls         ? (tls.getValue() ? '1' : '0') : '0',
-                dhcp_passthrough:  dhcp        ? (dhcp.getValue() ? 'true' : 'false') : 'false',
-                web_url_override:  urlOverride ? urlOverride.getValue() : ''
-            },
+            params: values,
             success: function () {
-                fn.win.el.unmask();
-                fn.switchTab('settings');
+                AS.ARC.ajax({
+                    url:    AS.ARC.util.getApiUrlWithSid(fn.apiUrl, { act: 'restart' }),
+                    method: 'post',
+                    success: function () {
+                        fn.win.el.unmask();
+                        fn.markRestarting();
+                        fn._pendingTip = 'applied';
+                        fn.loadSettings();
+                    },
+                    failure: failure
+                });
             },
-            failure: function (json) {
-                fn.win.el.unmask();
-                AS.ARC.util.showMsgWindow({ 5000: _S('COMMON', 'SESSION_TIMEOUT') }, json, fn.win);
-            }
+            failure: failure
         });
     },
 
+    /* ── Status tip ─────────────────────────────────────────────────────── */
+    // Same field, icons, texts and animation as the ADM applications, cf: AS.ARC.statusTip
+    showStatusTip: function (kind) {
+        var fn    = this,
+            field = (fn.win && !fn.win.isDestroyed) ? fn.win.down('#statusTip') : null,
+            icon, text;
 
-    restartContainer: function () {
-        var fn = this;
-
-        fn.win.el.mask(_S('COMMON', 'APPLYING'));
-        AS.ARC.ajax({
-            url:    AS.ARC.util.getApiUrlWithSid(fn.apiUrl, { act: 'restart' }),
-            method: 'post',
-            success: function () { fn.win.el.unmask(); },
-            failure: function (json) {
-                fn.win.el.unmask();
-                AS.ARC.util.showMsgWindow({ 5000: _S('COMMON', 'SESSION_TIMEOUT') }, json, fn.win);
-            }
-        });
+        if (!field || !field.el) { return; }
+        if (kind === 'unchanged') {
+            icon = '<img style="margin-right:8px;" src="resources/images/icons/' + AS.ARC.util.fixDc('alert.png') + '" alt="" >';
+            text = '<span>' + _S('COMMON', 'SETTING_NO_CHANGE') + '</span>';
+        } else {
+            icon = '<img style="margin-right:8px;" src="resources/images/icons/common_16x16/' + AS.ARC.util.fixDc('common-icon_16X16_status_tip_ok.png') + '" alt="" >';
+            text = '<span>' + _S('COMMON', 'APPLY_CHANGE') + '</span>';
+        }
+        if (fn._tipTimer) { clearTimeout(fn._tipTimer); }
+        field.hide();
+        field.setValue(icon + ' ' + text);
+        field.el.fadeIn({ useDisplay: true });
+        field.show();
+        fn._tipTimer = setTimeout(function () {
+            if (field.el && !field.isDestroyed) { field.el.fadeOut({ useDisplay: false }); }
+            fn._tipTimer = null;
+        }, 5000);
     },
 
-    /* ── Apache tab ──────────────────────────────────────────────────────── */
-    renderApacheTab: function (cardPanel, json) {
-        var fn = this;
+    // Same confirmation as the ADM applications, cf: AS.ARC.fnTabPanel.onDataConfirm
+    confirmLeave: function (onYes) {
+        var fn = this,
+            popup;
 
-        cardPanel.add(Ext.create('Ext.panel.Panel', {
-            cls:        'as-page-panel app-cappysan-pi-hole',
-            border:     false,
-            layout:     'anchor',
-            autoScroll: true,
-            defaults:   { anchor: '100%' },
-            items: [{
-                xtype:    'fieldset',
-                title:    _S('PIHOLE', 'SECTION_APACHE_SETTINGS'),
-                defaults: { anchor: '100%', msgTarget: AS.ARC.config.msgTarget },
-                items: [{
-                    xtype: 'displayfield',
-                    value: _S('PIHOLE', 'NOTICE_HOSTS_PERSISTENCE')
-                }, {
-                    xtype: 'displayfield',
-                    value: _S('PIHOLE', 'NOTICE_APACHE_SITES')
-                }, {
-                    xtype:      'textfield',
-                    fieldLabel: _S('PIHOLE', 'LABEL_APACHE_HOSTNAME'),
-                    itemId:     'apacheHostname',
-                    emptyText:  'pi-hole',
-                    value:      json.apache_hostname || ''
-                }, {
-                    xtype:      'textfield',
-                    fieldLabel: _S('PIHOLE', 'LABEL_APACHE_FQDN'),
-                    itemId:     'apacheFqdn',
-                    emptyText:  '${hostname}.${domain}',
-                    value:      json.apache_fqdn || ''
-                }, {
-                    xtype: 'displayfield',
-                    value: _S('PIHOLE', 'LABEL_APACHE_PLACEHOLDERS')
-                }, {
-                    xtype:      'textfield',
-                    fieldLabel: _S('PIHOLE', 'LABEL_APACHE_REDIRECT'),
-                    itemId:     'apacheRedirect',
-                    emptyText:  'https://${server_fqdn}/',
-                    value:      json.apache_redirect_to || ''
-                }, {
-                    xtype:      'textfield',
-                    fieldLabel: _S('PIHOLE', 'LABEL_APACHE_PROXY_TO'),
-                    itemId:     'apacheProxyTo',
-                    emptyText:  'https://127.0.0.1:5011/',
-                    value:      json.apache_proxy_to || ''
-                }]
-            }],
-            dockedItems: [{
-                xtype: 'toolbar',
-                dock:  'bottom',
-                ui:    'footer',
-                items: [
-                    { xtype: 'component', flex: 1 },
-                    {
-                        xtype:   'button',
-                        text:    _S('COMMON', 'APPLY'),
-                        handler: function () { fn.saveApacheTab(); }
-                    }
-                ]
+        popup = Ext.create('AS.ARC.msgWindow', {
+            parentWin: fn.win,
+            title:     _S('COMMON', 'CONFIRMATION'),
+            width:     400,
+            height:    200,
+            iconType:  'question',
+            asItems:   [{ xtype: 'displayfield', value: _S('COMMON', 'CONFIRM_SETTING_MODIFY') }],
+            fbar: [{
+                text:    _S('COMMON', 'YES'),
+                handler: function () { popup.close(); onYes(); }
+            }, {
+                text:    _S('COMMON', 'NO'),
+                handler: function () { popup.close(); }
             }]
-        }));
+        });
+        popup.show();
     },
 
-    saveApacheTab: function () {
-        var fn       = this,
-            hostname = fn.win.down('#apacheHostname'),
-            fqdn     = fn.win.down('#apacheFqdn'),
-            redirect = fn.win.down('#apacheRedirect'),
-            proxyTo  = fn.win.down('#apacheProxyTo');
+    /* ── Uptime ─────────────────────────────────────────────────────────── */
+    statusBoxConfig: function (uptime) {
+        return {
+            xtype:  'box',
+            itemId: 'statusBox',
+            style:  'margin: 0 0 10px 0;',
+            html:   this.statusHtml(uptime)
+        };
+    },
 
-        fn.win.el.mask(_S('COMMON', 'APPLYING'));
+    isRestarting: function (uptime) {
+        var fn  = this,
+            now = Date.now();
+
+        if (!fn._restartAt || now >= fn._restartUntil) { return false; }
+        // Restart is over once the daemon runs and was started after the click
+        if (typeof uptime === 'number' && uptime >= 0 && uptime * 1000 <= (now - fn._restartAt) + 2000) {
+            fn._restartAt = null;
+            return false;
+        }
+        return true;
+    },
+
+    statusHtml: function (uptime) {
+        var label = AS.ARC.util.fontToBold(_S('PIHOLE', 'LABEL_UPTIME')) + ' ';
+
+        if (this.isRestarting(uptime)) {
+            return label + '<span style="color:#ef6c00;font-weight:bold;">' + _S('PIHOLE', 'STATUS_RESTARTING') + '</span>';
+        }
+        if (typeof uptime === 'number' && uptime >= 0) {
+            return label + '<span style="color:#2e7d32;font-weight:bold;">' + this.formatDuration(uptime) + '</span>';
+        }
+        return label + '<span style="color:#c62828;font-weight:bold;">' + _S('PIHOLE', 'STATUS_DOWN') + '</span>';
+    },
+
+    formatDuration: function (seconds) {
+        var units = [['day', 86400], ['hour', 3600], ['minute', 60]],
+            parts = [];
+
+        Ext.each(units, function (u) {
+            var n = Math.floor(seconds / u[1]);
+            seconds -= n * u[1];
+            if (n > 0) { parts.push(n + ' ' + u[0] + (n > 1 ? 's' : '')); }
+        });
+        if (parts.length === 0) {
+            parts.push(seconds + ' second' + (seconds === 1 ? '' : 's'));
+        }
+        return parts.join(', ');
+    },
+
+    markRestarting: function () {
+        var fn = this;
+        fn._restartAt    = Date.now();
+        fn._restartUntil = fn._restartAt + 60000;
+        fn.updateStatus(null);
+    },
+
+    updateStatus: function (uptime) {
+        var fn  = this,
+            box = (fn.win && !fn.win.isDestroyed) ? fn.win.down('#statusBox') : null;
+        if (box) { box.update(fn.statusHtml(uptime)); }
+    },
+
+    startStatus: function () {
+        var fn = this;
+        fn.stopStatus();
+        fn._statusTimer = setInterval(function () { fn.pollStatus(); }, 3000);
+    },
+
+    stopStatus: function () {
+        var fn = this;
+        if (fn._statusTimer) {
+            clearInterval(fn._statusTimer);
+            fn._statusTimer = null;
+        }
+    },
+
+    pollStatus: function () {
+        var fn = this;
+
+        // Tab changed or window closed
+        if (!fn.win || fn.win.isDestroyed || !fn.win.down('#statusBox')) { fn.stopStatus(); return; }
+
         AS.ARC.ajax({
-            url:    AS.ARC.util.getApiUrlWithSid(fn.apiUrl, { act: 'set', tab: 'apache' }),
+            url:    AS.ARC.util.getApiUrlWithSid(fn.apiUrl, { act: 'status' }),
             method: 'post',
-            params: {
-                apache_hostname:      hostname ? hostname.getValue() : 'pi-hole',
-                apache_fqdn:          fqdn     ? fqdn.getValue()     : '${hostname}.${domain}',
-                apache_redirect_to:   redirect ? redirect.getValue() : 'https://${server_fqdn}/',
-                apache_proxy_to:      proxyTo  ? proxyTo.getValue()  : 'https://127.0.0.1:5011/'
-            },
-            success: function (json) {
-                fn.win.el.unmask();
-                if (json && json.warning) {
-                    AS.ARC.msgWindow.show({ parentWin: fn.win, title: _S('COMMON', 'WARNING'), width: 400, height: 160, iconType: 'warn', asItems: [{ xtype: 'displayfield', value: json.warning }], fbar: [{ text: _S('COMMON', 'OK'), handler: function () { this.up('window').close(); } }] });
-                }
-                fn.switchTab('apache');
-            },
-            failure: function (json) {
-                fn.win.el.unmask();
-                AS.ARC.util.showMsgWindow({ 5000: _S('COMMON', 'SESSION_TIMEOUT') }, json, fn.win);
-            }
+            success: function (json) { fn.updateStatus(json.uptime); },
+            failure: function () {}
         });
     },
 
@@ -418,24 +405,9 @@ Ext.define('AS.ARC.apps.pihole.core', {
         var fn = this;
 
         return Ext.create('Ext.panel.Panel', {
-            itemId: 'main',
+            itemId: 'cardPanel',
             border: false,
-            layout: 'border',
-            items: [{
-                region: 'west',
-                itemId: 'westPanel',
-                cls:    'as-selector-panel',
-                border: false,
-                width:  150,
-                layout: 'fit',
-                items:  [fn.getNavGrid()]
-            }, {
-                region: 'center',
-                xtype:  'panel',
-                itemId: 'cardPanel',
-                border: false,
-                layout: 'fit'
-            }]
+            layout: 'fit'
         });
     }
 });
