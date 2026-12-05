@@ -11,7 +11,7 @@
     "maintainer": "Cappysan",
     "name": "pi-hole",
     "package": "cappysan-pi-hole",
-    "version": "2026.11.0-r80",
+    "version": "2026.11.0-r81",
     "developer": "pi-hole",
     "website": "https://asustor.cappysan.dev"
   },
