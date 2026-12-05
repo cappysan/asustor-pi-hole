@@ -3,6 +3,7 @@
     "architecture": "any",
     "conflicts": [],
     "depends": [
+      "python3(>=3.10.0)",
       "docker-ce(>=28.0.0)"
     ],
     "email": "julien@cappysan.dev",

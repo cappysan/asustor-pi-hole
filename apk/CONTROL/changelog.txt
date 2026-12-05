@@ -3,6 +3,13 @@
 Changes relevant to the users of Cappysan's Asustor Pi-Hole APK are documented here.
 
 
+## 2026.11.0-r81 - 2026-12-05
+
+### Changed
+
+- Added missing python3 dependency.
+
+
 ## 2026.11.0-r79 - 2026-12-01
 
 ### Added
