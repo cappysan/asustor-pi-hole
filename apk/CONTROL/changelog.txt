@@ -2,6 +2,10 @@ Changes relevant to the users of Cappysan's Asustor Pi-Hole APK are documented h
 
 This project adheres to [CalVer Versioning](https://calver.org/).
 
+## 2026.12.0-r83 - 2026-12-29
+
+- Add dockers hosts to /etc/hosts if needed.
+
 ## 2026.12.0-r82 - 2026-12-20
 
 - Version update
@@ -9,7 +13,6 @@ This project adheres to [CalVer Versioning](https://calver.org/).
 ## 2026.11.0-r81 - 2026-12-05
 
 - Added missing python3 dependency.
-
 
 ## 2026.11.0-r79 - 2026-12-01
 

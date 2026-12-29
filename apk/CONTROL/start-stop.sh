@@ -16,8 +16,30 @@ case $1 in
     # container still runs, and only replace the container once the image is there.
     . ./version
     if ! docker image inspect "pihole/pihole:${VERSION}" >/dev/null 2>&1; then
+      # Docker Hub in /etc/hosts for the download: the NAS may use Pi-hole as its DNS
+      # server, which may be stopped. The addresses come from a public DNS server.
+      # A host that is already in /etc/hosts is left as it is.
+      added=""
+      for host in registry-1.docker.io auth.docker.io production.cloudflare.docker.com; do
+        if grep -q -E "^[^#]*[[:space:]]${host}([[:space:]]|\$)" /etc/hosts; then
+          continue
+        fi
+        ip=$(nslookup ${host} 1.1.1.1 2>/dev/null | sed -n '/^Name:/,$p' \
+          | grep -o -E '([0-9]{1,3}\.){3}[0-9]{1,3}' | head -1)
+        if test -n "${ip}"; then
+          echo "${ip} ${host}" >> /etc/hosts
+          added="${added} ${ip}_${host}"
+        fi
+      done
+
       logger "[${WHAT}] Downloading pihole/pihole:${VERSION}..."
-      if ! docker-compose pull || ! docker image inspect "pihole/pihole:${VERSION}" >/dev/null 2>&1; then
+      docker-compose pull
+
+      # Remove only the lines added above
+      for line in ${added}; do
+        sed -i "/^${line%%_*} ${line#*_}\$/d" /etc/hosts
+      done
+      if ! docker image inspect "pihole/pihole:${VERSION}" >/dev/null 2>&1; then
         # The current container, if any, is left running
         logger "[${WHAT}] Error: could not download pihole/pihole:${VERSION}, container not replaced."
         exit 1
